@@ -39,10 +39,12 @@
 Включать транскрипцию только с соответствующим разрешением и информированием участников. Использовать TLS/mTLS, ограничивать сетевой доступ, разделять арендаторов через gateway; общий токен не обеспечивает межклиентскую изоляцию на уровне авторизации.
 
 ## Тесты
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
+uv sync
+uv run pytest -q
 cd sdk/go && go test ./...
 cd sdk/typescript && tsc --noEmit --strict --target ES2022 --lib ES2022,DOM client.ts
+
+Либо через uv pip: `uv pip install -r requirements-dev.txt` и `uv run pytest -q`.
 
 ## Следующие шаги
 См. TASKS.md. Лицензия собственных исходников требует решения владельца; условия upstream и весов проверяются отдельно.

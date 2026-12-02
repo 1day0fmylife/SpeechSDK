@@ -170,8 +170,10 @@ def create_app(config: Config | None = None, factory=None):
     @app.delete('/v1/sessions/{sid}',status_code=204,dependencies=secured)
     async def abort(sid: str, request: Request):
         store=state(request); store.expire()
-        if sid in store.sessions:
-            store.get(sid); store.release(sid)
+        session=store.sessions.get(sid)
+        if session is not None:
+            if session.busy: raise HTTPException(409,'session_busy')
+            store.release(sid)
     @app.exception_handler(Exception)
     async def unexpected(request, exc):
         from fastapi.responses import JSONResponse
