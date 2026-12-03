@@ -58,11 +58,14 @@ class BlockingRunner:
     def reset(self, language): self.n=0
     def feed(self, pcm):
         self.feed_started.set()
-        if self.block_feed: self.feed_release.wait(timeout=5)
+        if self.block_feed and not self.feed_release.wait(timeout=5):
+            raise AssertionError('feed_release not set before timeout')
         self.n+=len(pcm)//2; return Text(' a',' a')
     def finish(self):
         if self.block_finish:
-            self.finish_started.set(); self.finish_release.wait(timeout=5)
+            self.finish_started.set()
+            if not self.finish_release.wait(timeout=5):
+                raise AssertionError('finish_release not set before timeout')
         return Text(' end',' end')
 
 def _app_blocking(block_feed=False, block_finish=False):
@@ -77,11 +80,19 @@ def test_abort_during_feed():
     with TestClient(app) as c:
         s=c.post('/v1/sessions',json={},headers=H).json()['session_id']; base=f'/v1/sessions/{s}'
         store=app.state.store; runner=holder['runner']; out={}
-        t1=threading.Thread(target=lambda: out.__setitem__('chunk', c.put(base+'/chunks/0',content=b'\0'*320,headers=P).status_code))
-        t1.start(); assert runner.feed_started.wait(timeout=5)
-        r=c.delete(base,headers=H); assert r.status_code==409            # busy during feed
-        assert store.sessions[s].busy and store.pool==[]                # runner not released
-        runner.feed_release.set(); t1.join(timeout=5); assert out['chunk']==200
+        def work():
+            try: out['chunk']=c.put(base+'/chunks/0',content=b'\0'*320,headers=P).status_code
+            except BaseException as e: out['error']=e
+        t1=threading.Thread(target=work); t1.start()
+        try:
+            assert runner.feed_started.wait(timeout=5)
+            r=c.delete(base,headers=H); assert r.status_code==409        # busy during feed
+            assert store.sessions[s].busy and store.pool==[]            # runner not released
+        finally:
+            runner.feed_release.set(); t1.join(timeout=5)
+        assert not t1.is_alive()                                         # thread finished
+        if 'error' in out: raise out['error']                            # propagate worker exception
+        assert out['chunk']==200
         assert s in store.sessions and not store.sessions[s].busy and store.pool==[]
         assert c.delete(base,headers=H).status_code==204 and len(store.pool)==1
 
@@ -91,11 +102,19 @@ def test_abort_during_finish():
         s=c.post('/v1/sessions',json={},headers=H).json()['session_id']; base=f'/v1/sessions/{s}'
         store=app.state.store; runner=holder['runner']; out={}
         assert c.put(base+'/chunks/0',content=b'\0'*320,headers=P).status_code==200
-        t1=threading.Thread(target=lambda: out.__setitem__('finish', c.post(base+'/finish',headers=H).status_code))
-        t1.start(); assert runner.finish_started.wait(timeout=5)
-        r=c.delete(base,headers=H); assert r.status_code==409            # busy during finish
-        assert store.sessions[s].busy and store.pool==[]                # runner not released
-        runner.finish_release.set(); t1.join(timeout=5); assert out['finish']==200
+        def work():
+            try: out['finish']=c.post(base+'/finish',headers=H).status_code
+            except BaseException as e: out['error']=e
+        t1=threading.Thread(target=work); t1.start()
+        try:
+            assert runner.finish_started.wait(timeout=5)
+            r=c.delete(base,headers=H); assert r.status_code==409        # busy during finish
+            assert store.sessions[s].busy and store.pool==[]            # runner not released
+        finally:
+            runner.finish_release.set(); t1.join(timeout=5)
+        assert not t1.is_alive()                                         # thread finished
+        if 'error' in out: raise out['error']                            # propagate worker exception
+        assert out['finish']==200
         assert s not in store.sessions and len(store.pool)==1           # finish released exactly once
 
 def test_abort_expired_session():
