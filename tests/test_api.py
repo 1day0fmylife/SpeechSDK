@@ -132,11 +132,24 @@ def test_abort_does_not_double_release():
         assert store.pool==[runner]                                     # not duplicated
         assert len(store.pool)==1 and s not in store.sessions
 
-def test_abort_at_idle_boundary():
+def test_abort_at_idle_boundary(monkeypatch):
+    # Reproduce original race deterministically: session NOT expired on first
+    # store.expire() in abort(), then TTL expires before the original second
+    # store.expire() inside store.get(). Original abort would raise 404;
+    # hardened abort calls store.expire() once -> 204. (P2-01)
     app=create_app(Config(TOKEN,engine='mock',slots=1))
     with TestClient(app) as c:
         s=c.post('/v1/sessions',json={},headers=H).json()['session_id']
         store=app.state.store; s_obj=store.sessions[s]
-        s_obj.last=time.monotonic()-store.cfg.idle                      # exactly at idle boundary
-        assert c.delete(f'/v1/sessions/{s}',headers=H).status_code==204  # no unexpected 404
+        real_expire=store.expire; calls=[]
+        def spy_expire():
+            calls.append(1)
+            if len(calls) >= 2:                                          # original store.get -> store.expire
+                s_obj.last=time.monotonic()-store.cfg.idle-1             # TTL expires in between
+            return real_expire()
+        monkeypatch.setattr(store, 'expire', spy_expire)
+        assert s in store.sessions                                       # not expired before request
+        r=c.delete(f'/v1/sessions/{s}',headers=H)
+        assert r.status_code==204                                        # no unexpected 404
         assert s not in store.sessions and len(store.pool)==1
+        assert len(calls)==1                                             # only one cleanup; no re-expire race
