@@ -3,9 +3,13 @@ name = "speechkit"
 version = "0.1.0"
 description = "Reusable on-premise ASR service with Go and TypeScript client SDKs"
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "fastapi==0.128.2",
     "uvicorn==0.48.0",
+    "anyio==4.16.0",
+    "pydantic==2.14.4",
 ]
 
 [dependency-groups]
@@ -15,7 +19,7 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.28.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]

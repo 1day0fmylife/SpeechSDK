@@ -43,3 +43,100 @@ def test_independent_sessions():
         c.put(a+'/chunks/0',content=b'xx',headers=P)
         assert c.post(b+'/finish',headers=H).json()['text']==''
         assert c.post(a+'/finish',headers=H).json()['text']==' mock end'
+
+# ---- regression tests for abort() hardening (P2-01) ----
+import threading, time
+from speechkit.backend import Text
+
+class BlockingRunner:
+    """Fake runner that blocks inside feed/finish until released via threading.Event."""
+    def __init__(self, block_feed=False, block_finish=False):
+        self.n=0
+        self.block_feed=block_feed; self.block_finish=block_finish
+        self.feed_started=threading.Event(); self.finish_started=threading.Event()
+        self.feed_release=threading.Event(); self.finish_release=threading.Event()
+    def reset(self, language): self.n=0
+    def feed(self, pcm):
+        self.feed_started.set()
+        if self.block_feed: self.feed_release.wait(timeout=5)
+        self.n+=len(pcm)//2; return Text(' a',' a')
+    def finish(self):
+        if self.block_finish:
+            self.finish_started.set(); self.finish_release.wait(timeout=5)
+        return Text(' end',' end')
+
+def _app_blocking(block_feed=False, block_finish=False):
+    holder={}
+    def factory():
+        r=BlockingRunner(block_feed=block_feed, block_finish=block_finish); holder['runner']=r; return r
+    app=create_app(Config(TOKEN,engine='mock',slots=1), factory=factory)
+    return app, holder
+
+def test_abort_during_feed():
+    app, holder = _app_blocking(block_feed=True)
+    with TestClient(app) as c:
+        s=c.post('/v1/sessions',json={},headers=H).json()['session_id']; base=f'/v1/sessions/{s}'
+        store=app.state.store; runner=holder['runner']; out={}
+        t1=threading.Thread(target=lambda: out.__setitem__('chunk', c.put(base+'/chunks/0',content=b'\0'*320,headers=P).status_code))
+        t1.start(); assert runner.feed_started.wait(timeout=5)
+        r=c.delete(base,headers=H); assert r.status_code==409            # busy during feed
+        assert store.sessions[s].busy and store.pool==[]                # runner not released
+        runner.feed_release.set(); t1.join(timeout=5); assert out['chunk']==200
+        assert s in store.sessions and not store.sessions[s].busy and store.pool==[]
+        assert c.delete(base,headers=H).status_code==204 and len(store.pool)==1
+
+def test_abort_during_finish():
+    app, holder = _app_blocking(block_finish=True)
+    with TestClient(app) as c:
+        s=c.post('/v1/sessions',json={},headers=H).json()['session_id']; base=f'/v1/sessions/{s}'
+        store=app.state.store; runner=holder['runner']; out={}
+        assert c.put(base+'/chunks/0',content=b'\0'*320,headers=P).status_code==200
+        t1=threading.Thread(target=lambda: out.__setitem__('finish', c.post(base+'/finish',headers=H).status_code))
+        t1.start(); assert runner.finish_started.wait(timeout=5)
+        r=c.delete(base,headers=H); assert r.status_code==409            # busy during finish
+        assert store.sessions[s].busy and store.pool==[]                # runner not released
+        runner.finish_release.set(); t1.join(timeout=5); assert out['finish']==200
+        assert s not in store.sessions and len(store.pool)==1           # finish released exactly once
+
+def test_abort_expired_session():
+    app=create_app(Config(TOKEN,engine='mock',slots=1))
+    with TestClient(app) as c:
+        s=c.post('/v1/sessions',json={},headers=H).json()['session_id']
+        store=app.state.store; store.sessions[s].last=time.monotonic()-store.cfg.idle-1
+        assert c.delete(f'/v1/sessions/{s}',headers=H).status_code==204
+        assert s not in store.sessions and len(store.pool)==1
+
+def test_abort_unknown_session():
+    app=create_app(Config(TOKEN,engine='mock',slots=1))
+    with TestClient(app) as c:
+        assert c.delete('/v1/sessions/nope',headers=H).status_code==204
+        assert len(app.state.store.pool)==1
+
+def test_abort_releases_runner():
+    app=create_app(Config(TOKEN,engine='mock',slots=1))
+    with TestClient(app) as c:
+        s=c.post('/v1/sessions',json={},headers=H).json()['session_id']
+        store=app.state.store
+        assert store.pool==[]                                          # slot held while active
+        assert c.delete(f'/v1/sessions/{s}',headers=H).status_code==204
+        assert len(store.pool)==1                                       # slot available again
+        assert c.post('/v1/sessions',json={},headers=H).status_code==201
+
+def test_abort_does_not_double_release():
+    app=create_app(Config(TOKEN,engine='mock',slots=1))
+    with TestClient(app) as c:
+        s=c.post('/v1/sessions',json={},headers=H).json()['session_id']
+        store=app.state.store; runner=store.sessions[s].runner
+        assert c.delete(f'/v1/sessions/{s}',headers=H).status_code==204
+        assert c.delete(f'/v1/sessions/{s}',headers=H).status_code==204  # second delete no-op
+        assert store.pool==[runner]                                     # not duplicated
+        assert len(store.pool)==1 and s not in store.sessions
+
+def test_abort_at_idle_boundary():
+    app=create_app(Config(TOKEN,engine='mock',slots=1))
+    with TestClient(app) as c:
+        s=c.post('/v1/sessions',json={},headers=H).json()['session_id']
+        store=app.state.store; s_obj=store.sessions[s]
+        s_obj.last=time.monotonic()-store.cfg.idle                      # exactly at idle boundary
+        assert c.delete(f'/v1/sessions/{s}',headers=H).status_code==204  # no unexpected 404
+        assert s not in store.sessions and len(store.pool)==1

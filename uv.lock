@@ -303,7 +303,9 @@ name = "speechkit"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anyio" },
     { name = "fastapi" },
+    { name = "pydantic" },
     { name = "uvicorn" },
 ]
 
@@ -315,7 +317,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = "==4.16.0" },
     { name = "fastapi", specifier = "==0.128.2" },
+    { name = "pydantic", specifier = "==2.14.4" },
     { name = "uvicorn", specifier = "==0.48.0" },
 ]
 

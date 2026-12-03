@@ -39,12 +39,14 @@
 Включать транскрипцию только с соответствующим разрешением и информированием участников. Использовать TLS/mTLS, ограничивать сетевой доступ, разделять арендаторов через gateway; общий токен не обеспечивает межклиентскую изоляцию на уровне авторизации.
 
 ## Тесты
-uv sync
-uv run pytest -q
-cd sdk/go && go test ./...
-cd sdk/typescript && tsc --noEmit --strict --target ES2022 --lib ES2022,DOM client.ts
+uv sync --locked
+uv run --locked pytest -q
 
-Либо через uv pip: `uv pip install -r requirements-dev.txt` и `uv run pytest -q`.
+(cd sdk/go && go test ./...)
+
+(cd sdk/typescript && \
+  tsc --noEmit --strict \
+  --target ES2022 --lib ES2022,DOM client.ts)
 
 ## Следующие шаги
-См. TASKS.md. Лицензия собственных исходников требует решения владельца; условия upstream и весов проверяются отдельно.
+См. TASKS.md. Лицензия собственных исходников — MIT (`LICENSE`, `license = "MIT"` в pyproject.toml); условия upstream GigaAM, зависимостей и весов проверяются отдельно.
