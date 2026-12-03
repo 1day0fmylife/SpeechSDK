@@ -1,0 +1,24 @@
+services:
+  speech:
+    build:
+      context: .
+      args:
+        ENGINE: ${SPEECH_ENGINE:-mock}
+        GIGAAM_REF: ${GIGAAM_REF:-e9bbf2e773eedd217c6f0d3b89b9728c41332b7d}
+    environment:
+      SPEECH_TOKEN: ${SPEECH_TOKEN:?set SPEECH_TOKEN}
+      SPEECH_ENGINE: ${SPEECH_ENGINE:-mock}
+      SPEECH_MODEL: ${SPEECH_MODEL:-multilingual_v2_rnnt}
+      SPEECH_DEVICE: ${SPEECH_DEVICE:-cpu}
+      SPEECH_SLOTS: ${SPEECH_SLOTS:-1}
+      SPEECH_CONTEXT_MS: ${SPEECH_CONTEXT_MS:-320}
+      SPEECH_INFERENCE_TIMEOUT_SECONDS: ${SPEECH_INFERENCE_TIMEOUT_SECONDS:-30}
+      SPEECH_RESULT_TTL_SECONDS: ${SPEECH_RESULT_TTL_SECONDS:-60}
+    ports: ['127.0.0.1:8080:8080']
+    volumes: ['models:/models']
+    read_only: true
+    tmpfs: ['/tmp']
+    cap_drop: ['ALL']
+    security_opt: ['no-new-privileges:true']
+volumes:
+  models:
