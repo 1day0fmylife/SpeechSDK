@@ -7,13 +7,31 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
 
+// SpeechError is a structured API error. Code carries the server detail code
+// (e.g. "unexpected_sequence", "capacity_exhausted", "inference_timeout").
+type SpeechError struct {
+	StatusCode int
+	Code       string
+	Message    string
+	RetryAfter time.Duration
+	Retryable  bool
+}
+
+func (e *SpeechError) Error() string {
+	return fmt.Sprintf("speechkit: HTTP %d %s", e.StatusCode, e.Message)
+}
+
 type Client struct {
 	BaseURL, Token string
-	HTTP           *http.Client
+	// ClientID optionally identifies the session owner (X-Client-Id); required
+	// to retry finish() after a lost response when the session was started with it.
+	ClientID string
+	HTTP     *http.Client
 }
 type Session struct {
 	ID     string `json:"session_id"`
@@ -35,7 +53,16 @@ type Result struct {
 }
 
 func New(baseURL, token string) *Client {
-	return &Client{strings.TrimRight(baseURL, "/"), token, &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &Client{
+		BaseURL: strings.TrimRight(baseURL, "/"),
+		Token:   token,
+		HTTP: &http.Client{
+			Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}
 }
 func (c *Client) call(ctx context.Context, method, path, typ string, body []byte, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, bytes.NewReader(body))
@@ -43,6 +70,9 @@ func (c *Client) call(ctx context.Context, method, path, typ string, body []byte
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if c.ClientID != "" {
+		req.Header.Set("X-Client-Id", c.ClientID)
+	}
 	if typ != "" {
 		req.Header.Set("Content-Type", typ)
 	}
@@ -52,12 +82,32 @@ func (c *Client) call(ctx context.Context, method, path, typ string, body []byte
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("speechkit HTTP %d", res.StatusCode)
+		return parseError(res)
 	}
 	if out == nil {
 		return nil
 	}
 	return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(out)
+}
+
+func parseError(res *http.Response) *SpeechError {
+	e := &SpeechError{
+		StatusCode: res.StatusCode,
+		Message:    http.StatusText(res.StatusCode),
+		Retryable:  res.StatusCode == 408 || res.StatusCode == 429 || res.StatusCode == 503,
+	}
+	var payload struct {
+		Detail string `json:"detail"`
+	}
+	body, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	if json.Unmarshal(body, &payload) == nil && payload.Detail != "" {
+		e.Code = payload.Detail
+		e.Message = payload.Detail
+	}
+	if secs, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && secs >= 0 {
+		e.RetryAfter = time.Duration(secs) * time.Second
+	}
+	return e
 }
 func (c *Client) Start(ctx context.Context, language string) (Session, error) {
 	var s Session

@@ -16,6 +16,9 @@ dependencies = [
 dev = [
     "pytest==8.4.2",
     "httpx==0.28.1",
+    "ruff==0.17.6",
+    "pyright==1.1.414",
+    "pyyaml==6.0.3",
 ]
 
 [build-system]
@@ -27,3 +30,17 @@ packages = ["speechkit"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.pyright]
+include = ["speechkit", "tests", "scripts"]
+pythonVersion = "3.12"
+typeCheckingMode = "standard"
+venvPath = "."
+venv = ".venv"

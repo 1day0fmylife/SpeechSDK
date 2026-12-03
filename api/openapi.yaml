@@ -1,0 +1,382 @@
+components:
+  schemas:
+    Capabilities:
+      properties:
+        context_ms:
+          title: Context Ms
+          type: integer
+        encoding:
+          title: Encoding
+          type: string
+        engine:
+          title: Engine
+          type: string
+        languages:
+          items:
+            type: string
+          title: Languages
+          type: array
+        max_seconds:
+          title: Max Seconds
+          type: integer
+        model:
+          title: Model
+          type: string
+        sample_rate:
+          title: Sample Rate
+          type: integer
+        slots:
+          title: Slots
+          type: integer
+      required:
+      - engine
+      - model
+      - context_ms
+      - slots
+      - sample_rate
+      - encoding
+      - max_seconds
+      - languages
+      title: Capabilities
+      type: object
+    ChunkReply:
+      properties:
+        final:
+          default: false
+          title: Final
+          type: boolean
+        next_seq:
+          title: Next Seq
+          type: integer
+        raw_delta:
+          title: Raw Delta
+          type: string
+        seq:
+          title: Seq
+          type: integer
+        text_delta:
+          title: Text Delta
+          type: string
+      required:
+      - seq
+      - next_seq
+      - raw_delta
+      - text_delta
+      title: ChunkReply
+      type: object
+    FinishReply:
+      properties:
+        audio_ms:
+          title: Audio Ms
+          type: integer
+        final:
+          default: true
+          title: Final
+          type: boolean
+        raw:
+          title: Raw
+          type: string
+        text:
+          title: Text
+          type: string
+      required:
+      - raw
+      - text
+      - audio_ms
+      title: FinishReply
+      type: object
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          title: Detail
+          type: array
+      title: HTTPValidationError
+      type: object
+    Start:
+      additionalProperties: false
+      properties:
+        encoding:
+          const: pcm_s16le
+          default: pcm_s16le
+          title: Encoding
+          type: string
+        language:
+          default: auto
+          enum:
+          - auto
+          - ru
+          - en
+          - kk
+          title: Language
+          type: string
+        sample_rate:
+          const: 16000
+          default: 16000
+          title: Sample Rate
+          type: integer
+      title: Start
+      type: object
+    Started:
+      properties:
+        engine:
+          title: Engine
+          type: string
+        model:
+          title: Model
+          type: string
+        next_seq:
+          title: Next Seq
+          type: integer
+        session_id:
+          title: Session Id
+          type: string
+      required:
+      - session_id
+      - next_seq
+      - model
+      - engine
+      title: Started
+      type: object
+    Status:
+      properties:
+        status:
+          title: Status
+          type: string
+      required:
+      - status
+      title: Status
+      type: object
+    ValidationError:
+      properties:
+        ctx:
+          title: Context
+          type: object
+        input:
+          title: Input
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          title: Location
+          type: array
+        msg:
+          title: Message
+          type: string
+        type:
+          title: Error Type
+          type: string
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+      type: object
+info:
+  title: SpeechKit
+  version: 0.1.0
+openapi: 3.1.0
+paths:
+  /healthz:
+    get:
+      operationId: health_healthz_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+          description: Successful Response
+      summary: Health
+  /readyz:
+    get:
+      operationId: ready_readyz_get
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+          description: Successful Response
+      summary: Ready
+  /v1/capabilities:
+    get:
+      operationId: capabilities_v1_capabilities_get
+      parameters:
+      - in: header
+        name: authorization
+        required: false
+        schema:
+          default: ''
+          title: Authorization
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Capabilities'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Capabilities
+  /v1/sessions:
+    post:
+      operationId: start_v1_sessions_post
+      parameters:
+      - in: header
+        name: x-client-id
+        required: false
+        schema:
+          default: ''
+          title: X-Client-Id
+          type: string
+      - in: header
+        name: authorization
+        required: false
+        schema:
+          default: ''
+          title: Authorization
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Start'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Started'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Start
+  /v1/sessions/{sid}:
+    delete:
+      operationId: abort_v1_sessions__sid__delete
+      parameters:
+      - in: path
+        name: sid
+        required: true
+        schema:
+          title: Sid
+          type: string
+      - in: header
+        name: x-client-id
+        required: false
+        schema:
+          default: ''
+          title: X-Client-Id
+          type: string
+      - in: header
+        name: authorization
+        required: false
+        schema:
+          default: ''
+          title: Authorization
+          type: string
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Abort
+  /v1/sessions/{sid}/chunks/{seq}:
+    put:
+      operationId: chunk_v1_sessions__sid__chunks__seq__put
+      parameters:
+      - in: path
+        name: sid
+        required: true
+        schema:
+          title: Sid
+          type: string
+      - in: path
+        name: seq
+        required: true
+        schema:
+          title: Seq
+          type: integer
+      - in: header
+        name: x-client-id
+        required: false
+        schema:
+          default: ''
+          title: X-Client-Id
+          type: string
+      - in: header
+        name: authorization
+        required: false
+        schema:
+          default: ''
+          title: Authorization
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChunkReply'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Chunk
+  /v1/sessions/{sid}/finish:
+    post:
+      operationId: finish_v1_sessions__sid__finish_post
+      parameters:
+      - in: path
+        name: sid
+        required: true
+        schema:
+          title: Sid
+          type: string
+      - in: header
+        name: x-client-id
+        required: false
+        schema:
+          default: ''
+          title: X-Client-Id
+          type: string
+      - in: header
+        name: authorization
+        required: false
+        schema:
+          default: ''
+          title: Authorization
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinishReply'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Finish
