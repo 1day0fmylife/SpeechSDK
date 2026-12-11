@@ -8,10 +8,12 @@ ARG ENGINE=mock
 ARG GIGAAM_REF=e9bbf2e773eedd217c6f0d3b89b9728c41332b7d
 ARG TORCH_VERSION=2.11.0
 ARG TORCHAUDIO_VERSION=2.11.1
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 RUN if [ "$ENGINE" = gigaam ]; then \
     echo "$GIGAAM_REF" | grep -Eq '^[0-9a-f]{40}$' && \
+    uv pip install --python /app/.venv/bin/python --index-url "$TORCH_INDEX_URL" \
+    "torch==$TORCH_VERSION" "torchaudio==$TORCHAUDIO_VERSION" && \
     uv pip install --python /app/.venv/bin/python \
-    "torch==$TORCH_VERSION" "torchaudio==$TORCHAUDIO_VERSION" \
     "gigaam @ git+https://github.com/salute-developers/GigaAM.git@$GIGAAM_REF"; \
     elif [ "$ENGINE" != mock ]; then exit 1; fi
 RUN useradd --uid 10001 --create-home speech && mkdir /models && chown speech:speech /models

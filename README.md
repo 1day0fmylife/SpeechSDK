@@ -16,7 +16,26 @@
 Создайте .env с SPEECH_TOKEN (случайный секрет не менее 32 символов), затем docker compose up --build. По умолчанию порт 8080 привязан к loopback. Mock не распознаёт речь, выдаёт тестовые строки.
 
 ## Реальная модель
-Установите SPEECH_ENGINE=gigaam, SPEECH_MODEL=multilingual_v2_rnnt (или v4_rnnt), SPEECH_DEVICE=cpu. GigaAM закреплён полным SHA upstream (по умолчанию `e9bbf2e773eedd217c6f0d3b89b9728c41332b7d`, переопределяется build-arg GIGAAM_REF), torch/torchaudio — build-args TORCH_VERSION/TORCHAUDIO_VERSION. При первом запуске может потребоваться загрузка весов. Для CUDA потребуется отдельно валидированный CUDA runtime и GPU-конфигурация. Для air-gapped подготовьте зависимости и кеш моделей заранее, проверьте хеши и лицензии. Реальные модели, GPU и изоляция состояния на реальных весах пока не проверены.
+Установите SPEECH_ENGINE=gigaam, SPEECH_MODEL=multilingual_v2_rnnt (или v4_rnnt), SPEECH_DEVICE=cpu. GigaAM закреплён полным SHA upstream (по умолчанию `e9bbf2e773eedd217c6f0d3b89b9728c41332b7d`, переопределяется build-arg GIGAAM_REF), torch/torchaudio — build-args TORCH_VERSION/TORCHAUDIO_VERSION. Источник колёс torch задаёт build-arg TORCH_INDEX_URL: по умолчанию это CPU-сборка (`https://download.pytorch.org/whl/cpu`, образ около 2,3 ГБ), `https://pypi.org/simple` возвращает прежнее поведение (колёса с PyPI). Для CUDA потребуется отдельно валидированный CUDA runtime и GPU-конфигурация. Для air-gapped подготовьте зависимости и кеш моделей заранее, проверьте хеши и лицензии.
+
+### Веса
+Сервис скачивает веса в том `models` при первом старте: `v4_rnnt` — 0,5 ГБ, `multilingual_v2_rnnt` — 1,6 ГБ. На загрузку и инициализацию модели отведено 600 секунд. Если загрузка не успела или оборвалась, в томе остаётся неполный файл, и следующие запуски падают с `Model checksum failed`, пока его не удалить. На медленном канале скачайте веса заранее — команда не ограничена по времени и проверяет контрольную сумму:
+
+```
+docker compose run --rm --no-deps speech python -c "import gigaam; gigaam.load_model('multilingual_v2_rnnt', device='cpu', download_root='/models')"
+```
+
+Upstream загружает checkpoint через `torch.load(weights_only=False)`, то есть файл весов исполняется как код: берите веса только из доверенного источника.
+
+### Что проверено
+8 декабря 2026, CPU Intel Core i3-12100 (8 потоков), torch 2.11.0+cpu, контекст 320 мс, один слот, русская речь; локально и в контейнере из `compose.yaml`. Обе модели проходят `scripts/smoke_real_model.py`: транскрипт не меняется после обычного завершения, отмены посреди фразы и сессии на другом языке. После `kill -9` и после зависания процесса модели слот восстанавливается сам.
+
+| Модель | Память процесса модели | Загрузка | Время обработки / длительность аудио |
+|---|---|---|---|
+| `v4_rnnt` | 1,2 ГБ | 5 с | 0,2 |
+| `multilingual_v2_rnnt` | 3,3 ГБ | 13 с | 0,55–0,75 |
+
+Каждый слот — отдельный процесс со своей копией модели. Первый пакет после загрузки модели обрабатывается дольше остальных (до 1,3 с на `multilingual_v2_rnnt`). Не проверялись: CUDA, казахская и английская речь, точность (WER), контексты 160 и 640 мс, несколько слотов одновременно.
 
 ## Зависимости
 Единый источник — `pyproject.toml` + `uv.lock`. Docker собирает окружение через `uv sync --locked --no-dev`; параллельные requirements-файлы удалены. Локально: `uv sync --locked`.
@@ -48,7 +67,7 @@
 Включать транскрипцию только с соответствующим разрешением и информированием участников. Использовать TLS/mTLS, ограничивать сетевой доступ, разделять арендаторов через gateway; общий токен не обеспечивает межклиентскую изоляцию на уровне авторизации.
 
 ## Тесты и CI
-CI (`.github/workflows/ci.yml`): pytest, ruff, pyright, `go vet` + `go test -race`, strict tsc + vitest, `uv lock --check`, дрейф OpenAPI, сборка mock-образа.
+CI (`.github/workflows/ci.yml`): pytest, ruff, pyright, `go vet` + `go test -race`, strict tsc + vitest, `uv lock --check`, дрейф OpenAPI, сборка mock-образа и прогон `scripts/smoke_real_model.py` на запущенном mock-контейнере.
 
 Локально:
 ```
@@ -61,6 +80,15 @@ uv run pyright
 
 (cd sdk/typescript && npm ci && npm run typecheck && npm test)
 ```
+
+### Smoke-тест на реальной модели
+На реальных весах в CI не запускается: их там нет, CI проверяет сам скрипт на mock-контейнере. Запустите сервис с `SPEECH_ENGINE=gigaam` и `SPEECH_SLOTS=1`, затем:
+
+```
+SPEECH_TOKEN=... uv run python scripts/smoke_real_model.py --wav sample.wav --expect слово --max-rtf 1.0
+```
+
+Скрипт использует только стандартную библиотеку и обращается к сервису по `--url` (по умолчанию `http://127.0.0.1:8080`). Запись — WAV PCM16 mono 16 kHz. Он несколько раз передаёт запись потоком и проверяет: транскрипт непустой и содержит слова из `--expect`; повтор последнего пакета и повтор `finish` идемпотентны; тот же транскрипт получается на переиспользованном runner'е, после отменённой сессии и после сессии на каждом другом языке. `--allow-mock` позволяет проверить сам скрипт на mock-движке.
 
 TypeScript SDK требует Node.js >= 20.3 (AbortSignal.any); пользовательский AbortSignal объединяется со стандартным 30-секундным timeout.
 
