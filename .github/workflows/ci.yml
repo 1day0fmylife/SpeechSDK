@@ -65,3 +65,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build mock image
         run: docker build --build-arg ENGINE=mock -t speechkit:ci .
+      - name: Run the image and drive it with the smoke script
+        run: |
+          export SPEECH_TOKEN="$(openssl rand -hex 24)"
+          docker run -d --name speech -p 127.0.0.1:8080:8080 -e SPEECH_TOKEN speechkit:ci
+          python3 -c "import wave; w = wave.open('silence.wav', 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(bytes(64000)); w.close()"
+          for _ in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8080/readyz && break; sleep 1; done
+          python3 scripts/smoke_real_model.py --wav silence.wav --allow-mock
+      - name: Container logs
+        if: failure()
+        run: docker logs speech
